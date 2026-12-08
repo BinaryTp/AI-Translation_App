@@ -33,8 +33,10 @@ class RateLimiter:
         with self._lock:
             now = self._clock()
             self._forget_old(now)
-            if any(self._calls_within(now, period) >= max_calls
-                   for max_calls, period in self._limits):
+            if any(
+                self._calls_within(now, period) >= max_calls
+                for max_calls, period in self._limits
+            ):
                 return False
             self._calls.append(now)
             return True

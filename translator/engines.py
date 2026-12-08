@@ -51,8 +51,12 @@ class MyMemoryEngine(TranslationEngine):
     MAX_CHARS = 499  # deep-translator rejects 500+ characters for MyMemory
 
     # MyMemory returns some errors as the "translation" instead of failing.
-    _ERROR_MARKERS = ("MYMEMORY WARNING", "INVALID SOURCE", "INVALID TARGET",
-                      "QUERY LENGTH LIMIT")
+    _ERROR_MARKERS = (
+        "MYMEMORY WARNING",
+        "INVALID SOURCE",
+        "INVALID TARGET",
+        "QUERY LENGTH LIMIT",
+    )
 
     def translate(self, text, target, source_code=None):
         if len(text) > self.MAX_CHARS:
@@ -117,7 +121,7 @@ class GeminiEngine(TranslationEngine):
 @dataclass
 class TranslationResult:
     text: str
-    engine: str                                  # engine that succeeded
+    engine: str  # engine that succeeded
     failures: list = field(default_factory=list)  # (engine, error) tried first
 
     @property

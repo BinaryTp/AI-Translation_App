@@ -32,9 +32,9 @@ SPEECH_CACHE_MAX_ENTRIES = 100
 
 @dataclass(frozen=True)
 class Language:
-    name: str            # shown in the UI, e.g. "Chinese"
-    code: str            # Google Translate / gTTS / browser code, e.g. "zh-CN"
-    mymemory_code: str   # MyMemory needs a regional code, e.g. "zh-CN"
+    name: str  # shown in the UI, e.g. "Chinese"
+    code: str  # Google Translate / gTTS / browser code, e.g. "zh-CN"
+    mymemory_code: str  # MyMemory needs a regional code, e.g. "zh-CN"
 
 
 LANGUAGES = [

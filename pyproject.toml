@@ -1,0 +1,23 @@
+# Tool settings only: the app is run with `streamlit run app.py`,
+# not installed as a package.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# -p no:anyio: anyio (installed by google-genai) ships a pytest plugin we
+# don't use, which prints a deprecation warning on newer pytest.
+addopts = "-ra -p no:anyio"
+filterwarnings = [
+    # Harmless notice when Streamlit code runs outside `streamlit run`.
+    "ignore::UserWarning:streamlit",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+extend-exclude = ["venv"]
+
+[tool.ruff.lint]
+# E/W: style errors, F: real bugs (undefined names, unused imports),
+# I: import order, B: common bug patterns, UP: modern Python syntax.
+select = ["E", "W", "F", "I", "B", "UP"]

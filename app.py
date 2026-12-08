@@ -53,17 +53,13 @@ def get_engines():
     return [
         GoogleEngine(),
         MyMemoryEngine(),
-        GeminiEngine(
-            GEMINI_API_KEY, GEMINI_MODEL, limiter=RateLimiter(GEMINI_LIMITS)
-        ),
+        GeminiEngine(GEMINI_API_KEY, GEMINI_MODEL, limiter=RateLimiter(GEMINI_LIMITS)),
     ]
 
 
 # Identical requests are answered from memory: no engine call, no quota used.
 # Failures raise, and Streamlit never caches an exception.
-@st.cache_data(
-    ttl=CACHE_TTL_SECONDS, max_entries=CACHE_MAX_ENTRIES, show_spinner=False
-)
+@st.cache_data(ttl=CACHE_TTL_SECONDS, max_entries=CACHE_MAX_ENTRIES, show_spinner=False)
 def cached_translate(text, target_name, preferred, source_code):
     return translate_with_fallback(
         text,
@@ -89,12 +85,10 @@ def format_wait(seconds):
     return f"{math.ceil(seconds / 60)} minutes"
 
 
-st.set_page_config(
-    page_title="AI Translator",
-    page_icon="🌍"
-)
+st.set_page_config(page_title="AI Translator", page_icon="🌍")
 
-st.markdown("""
+st.markdown(
+    """
 <style>
 
 .main {
@@ -126,7 +120,9 @@ h1 {
 }
 
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 DEFAULT_STATE = {
     "history": [],
@@ -134,11 +130,11 @@ DEFAULT_STATE = {
     "detected_language": "",
     "target_language": "",
     "engine_used": "",
-    "fallback_from": "",       # engine the user chose, if a fallback was used
-    "audio": None,             # MP3 bytes from gTTS, if it worked
-    "audio_lang": "",          # language code for the browser-voice fallback
+    "fallback_from": "",  # engine the user chose, if a fallback was used
+    "audio": None,  # MP3 bytes from gTTS, if it worked
+    "audio_lang": "",  # language code for the browser-voice fallback
     "text_area_key": 0,
-    "fallback_reason": "",     # why the chosen engine was skipped, if known
+    "fallback_reason": "",  # why the chosen engine was skipped, if known
     "limiter": RateLimiter(SESSION_LIMITS),  # per-visitor translation limit
 }
 
@@ -161,7 +157,6 @@ engines = get_engines()
 engine_names = [engine.name for engine in engines]
 
 with st.sidebar:
-
     st.markdown("""
     #  Dashboard
     """)
@@ -172,7 +167,6 @@ with st.sidebar:
     st.write("### Features")
 
     with st.expander("📋 View Features"):
-
         st.write("🌍 Multi-language Support")
         st.write("🔍 Language Detection")
         st.write("⚡ Google Translate Engine")
@@ -190,12 +184,7 @@ with st.sidebar:
     st.write("###  Translation History")
 
     with st.expander("📜 Translation History"):
-
-        for index, item in enumerate(
-            reversed(st.session_state.history),
-            start=1
-        ):
-
+        for index, item in enumerate(reversed(st.session_state.history), start=1):
             preview = item["source"][:35]
 
             st.markdown(f"### #{index}")
@@ -215,7 +204,8 @@ with st.sidebar:
     st.write(f" {DEVELOPER}")
     st.write(f"Version {APP_VERSION}")
 
-st.markdown(f"""
+st.markdown(
+    f"""
 <h1 style='text-align:center;
 color:#4CAF50;'>
 🌍 {APP_NAME}
@@ -225,13 +215,18 @@ color:#4CAF50;'>
 color:gray;'>
 Translate Any Language Instantly
 </h4>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-st.markdown("""
+st.markdown(
+    """
 <p style='text-align:center; color:gray;'>
 Translate text instantly into multiple languages using AI-powered translation.
 </p>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 source_col, output_col = st.columns(2)
 
@@ -241,22 +236,18 @@ with source_col:
         key=f"source_text_{st.session_state.text_area_key}",
         height=180,
         max_chars=MAX_CHARS,
-        placeholder="Type or paste text here..."
+        placeholder="Type or paste text here...",
     )
 
     st.caption(f"Characters: {len(text)} / {MAX_CHARS}")
 
 
-target_language = st.selectbox(
-    "Select Target Language",
-    list(LANGUAGES_BY_NAME)
-)
+target_language = st.selectbox("Select Target Language", list(LANGUAGES_BY_NAME))
 
 translation_engine = st.radio(
     "Choose Translation Engine",
     engine_names,
-    help="If the chosen engine is unavailable, the app automatically "
-         "tries the others."
+    help="If the chosen engine is unavailable, the app automatically tries the others.",
 )
 
 if translation_engine == "Gemini AI" and not GEMINI_API_KEY:
@@ -281,7 +272,6 @@ with col2:
 
 
 if translate_btn:
-
     if not text.strip():
         st.warning("Please enter some text.")
 
@@ -299,7 +289,6 @@ if translate_btn:
         )
 
     else:
-
         target = LANGUAGES_BY_NAME[target_language]
 
         # Detect first: MyMemory needs to know the source language.
@@ -347,9 +336,7 @@ if translate_btn:
             # voice is offered instead.
             st.session_state.audio_lang = target.code
             try:
-                st.session_state.audio = cached_speech(
-                    result.text, target.code
-                )
+                st.session_state.audio = cached_speech(result.text, target.code)
             except Exception as error:
                 logging.warning("gTTS failed: %s", error)
 
@@ -357,11 +344,10 @@ if translate_btn:
                 "source": text,
                 "translated": result.text,
                 "language": target_language,
-                "engine": result.engine
+                "engine": result.engine,
             }
 
             if entry not in st.session_state.history:
-
                 st.session_state.history.append(entry)
 
                 if len(st.session_state.history) > HISTORY_LIMIT:
@@ -369,55 +355,41 @@ if translate_btn:
 
 
 with output_col:
-
     if st.session_state.translated:
-
         st.text_area(
             "📄 Translation",
             value=st.session_state.translated,
             height=180,
-            disabled=True
+            disabled=True,
         )
 
         if st.session_state.fallback_from:
             reason = (
-                f"{st.session_state.fallback_from}'s "
-                f"{st.session_state.fallback_reason}"
+                f"{st.session_state.fallback_from}'s {st.session_state.fallback_reason}"
                 if st.session_state.fallback_reason
                 else f"{st.session_state.fallback_from} was unavailable"
             )
-            st.caption(
-                f"🔁 Translated by {st.session_state.engine_used} ({reason})"
-            )
+            st.caption(f"🔁 Translated by {st.session_state.engine_used} ({reason})")
         else:
             st.caption(f"🤖 Translated by {st.session_state.engine_used}")
 
         if st.session_state.detected_language:
-
             colA, colB = st.columns(2)
 
             with colA:
-                st.info(
-                    f"🌐 Source: {st.session_state.detected_language}"
-                )
+                st.info(f"🌐 Source: {st.session_state.detected_language}")
 
             with colB:
-                st.info(
-                    f"🎯 Target: {st.session_state.target_language}"
-                )
+                st.info(f"🎯 Target: {st.session_state.target_language}")
 
         if st.session_state.audio:
-            st.audio(
-                st.session_state.audio,
-                format="audio/mp3"
-            )
+            st.audio(st.session_state.audio, format="audio/mp3")
         elif st.session_state.audio_lang:
             components.html(
                 browser_speech_html(
-                    st.session_state.translated,
-                    st.session_state.audio_lang
+                    st.session_state.translated, st.session_state.audio_lang
                 ),
-                height=60
+                height=60,
             )
 
         col_download, col_clear = st.columns(2)
@@ -427,7 +399,7 @@ with output_col:
                 label="📥 Download Translation",
                 data=st.session_state.translated,
                 file_name="translation.txt",
-                mime="text/plain"
+                mime="text/plain",
             )
 
         with col_clear:
@@ -439,16 +411,16 @@ with output_col:
             st.rerun()
 
     else:
-
         st.text_area(
             "📄 Translation",
             value="Waiting for translation...",
             height=180,
-            disabled=True
+            disabled=True,
         )
 
 
-st.markdown(f"""
+st.markdown(
+    f"""
 ---
 <div style='text-align:center; color:gray;'>
 
@@ -459,4 +431,6 @@ st.markdown(f"""
 © 2026 {DEVELOPER} | MIT License
 
 </div>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
