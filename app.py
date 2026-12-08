@@ -3,15 +3,19 @@ from deep_translator import GoogleTranslator
 from gtts import gTTS
 from langdetect import detect
 from io import BytesIO
-import google.generativeai as genai
+from google import genai
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
 
-genai.configure(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_MODEL = "gemini-2.5-flash"
+
+
+@st.cache_resource
+def get_gemini_client():
+    return genai.Client(api_key=GEMINI_API_KEY)
 
 st.set_page_config(
     page_title="AI Translator",
@@ -63,6 +67,12 @@ if "detected_language" not in st.session_state:
 
 if "source_text" not in st.session_state:
     st.session_state.source_text = ""
+
+if "audio" not in st.session_state:
+    st.session_state.audio = None
+
+if "target_language" not in st.session_state:
+    st.session_state.target_language = ""
 
 if "text_area_key" not in st.session_state:
     st.session_state.text_area_key = 0
@@ -152,6 +162,8 @@ with st.sidebar:
     if  st.button("🗑 Clear History"):
         st.session_state.history = []
         st.session_state.translated = ""
+        st.session_state.detected_language = ""
+        st.session_state.audio = None
         st.rerun()
 
     st.markdown("---")
@@ -201,7 +213,21 @@ translation_engine = st.radio(
     ["Google Translate", "Gemini AI"]
 )
 
-translate_btn = st.button("🚀 Translate")
+gemini_unavailable = (
+    translation_engine == "Gemini AI" and not GEMINI_API_KEY
+)
+
+if gemini_unavailable:
+    st.warning(
+        "Gemini AI is not configured: set GEMINI_API_KEY in a .env "
+        "file (or in your Streamlit Cloud secrets) to use it. "
+        "Google Translate still works."
+    )
+
+translate_btn = st.button(
+    "🚀 Translate",
+    disabled=gemini_unavailable
+)
 
 st.info(f"Translating to: {target_language}")
 
@@ -231,10 +257,6 @@ if translate_btn:
 
             else:
 
-                model = genai.GenerativeModel(
-                    "gemini-2.5-flash"
-                )
-
                 prompt = f"""
                 Translate the following text into {target_language}.
 
@@ -245,7 +267,17 @@ if translate_btn:
                 {text}
                 """
 
-                response = model.generate_content(prompt)
+                response = get_gemini_client().models.generate_content(
+                    model=GEMINI_MODEL,
+                    contents=prompt
+                )
+
+                # .text is None when the response was blocked or empty
+                if not response.text:
+                    raise ValueError(
+                        "Gemini returned no text "
+                        "(the response may have been blocked)."
+                    )
 
                 translated = response.text.strip()
 
@@ -264,37 +296,26 @@ if translate_btn:
             
             
             st.session_state.translated = translated
+            st.session_state.target_language = target_language
             st.toast("Translation completed successfully!")
 
-            audio_buffer = BytesIO()
+            # Text-to-speech is optional: a failure here must not
+            # hide a successful translation or skip the history entry.
+            try:
+                audio_buffer = BytesIO()
 
-            tts = gTTS(
-                text=translated,
-                lang=languages[target_language]
-            )
+                tts = gTTS(
+                    text=translated,
+                    lang=languages[target_language]
+                )
 
-            tts.write_to_fp(audio_buffer)
+                tts.write_to_fp(audio_buffer)
 
-            audio_buffer.seek(0)
+                st.session_state.audio = audio_buffer.getvalue()
 
-            if st.session_state.detected_language:
-
-                colA, colB = st.columns(2)
-
-                with colA:
-                    st.info(
-                        f"🌐 Source: {st.session_state.detected_language}"
-                    )
-                    
-                with colB:
-                    st.info(
-                        f"🎯 Target: {target_language}"
-                    )
-
-            st.audio(
-                audio_buffer.read(),
-                format="audio/mp3"
-            )
+            except Exception as e:
+                st.session_state.audio = None
+                st.warning(f"Audio unavailable: {e}")
 
             entry = {
                 "source": text,
@@ -329,6 +350,26 @@ with output_col:
             disabled=True
         )
 
+        if st.session_state.detected_language:
+
+            colA, colB = st.columns(2)
+
+            with colA:
+                st.info(
+                    f"🌐 Source: {st.session_state.detected_language}"
+                )
+
+            with colB:
+                st.info(
+                    f"🎯 Target: {st.session_state.target_language}"
+                )
+
+        if st.session_state.audio:
+            st.audio(
+                st.session_state.audio,
+                format="audio/mp3"
+            )
+
         col_download, col_clear = st.columns(2)
 
         with col_download:
@@ -345,6 +386,7 @@ with output_col:
         if clear_btn:
             st.session_state.translated = ""
             st.session_state.detected_language = ""
+            st.session_state.audio = None
             st.session_state.text_area_key += 1
             st.rerun()
 
