@@ -17,12 +17,16 @@ from .config import language_for_code
 logger = logging.getLogger(__name__)
 
 
+RATE_LIMITED = "free-tier usage limit reached"
+
+
 class TranslationError(Exception):
     """An engine could not translate the text."""
 
 
 class TranslationEngine(ABC):
     name = ""
+    limiter = None  # optional limits.RateLimiter shared by all users
 
     def is_available(self):
         """False when the engine is not configured (e.g. missing API key)."""
@@ -44,12 +48,17 @@ class MyMemoryEngine(TranslationEngine):
     """Free MyMemory API. Needs the source language: it rejects "auto"."""
 
     name = "MyMemory"
+    MAX_CHARS = 499  # deep-translator rejects 500+ characters for MyMemory
 
     # MyMemory returns some errors as the "translation" instead of failing.
     _ERROR_MARKERS = ("MYMEMORY WARNING", "INVALID SOURCE", "INVALID TARGET",
                       "QUERY LENGTH LIMIT")
 
     def translate(self, text, target, source_code=None):
+        if len(text) > self.MAX_CHARS:
+            raise TranslationError(
+                f"MyMemory accepts at most {self.MAX_CHARS} characters."
+            )
         source = language_for_code(source_code)
         if source is None:
             raise TranslationError("MyMemory needs a recognised source language.")
@@ -68,10 +77,11 @@ class MyMemoryEngine(TranslationEngine):
 class GeminiEngine(TranslationEngine):
     name = "Gemini AI"
 
-    def __init__(self, api_key, model):
+    def __init__(self, api_key, model, limiter=None):
         self._api_key = api_key
         self._model = model
         self._client = None
+        self.limiter = limiter
 
     def is_available(self):
         return bool(self._api_key)
@@ -123,6 +133,9 @@ def translate_with_fallback(text, target, engines, preferred, source_code=None):
 
     for engine in ordered:
         if not engine.is_available():
+            continue
+        if engine.limiter and not engine.limiter.try_acquire():
+            failures.append((engine.name, RATE_LIMITED))
             continue
         try:
             translated = engine.translate(text, target, source_code)

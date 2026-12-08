@@ -5,6 +5,7 @@ this file only draws the page and keeps per-user state.
 """
 
 import logging
+import math
 import os
 
 import streamlit as st
@@ -14,20 +15,28 @@ from dotenv import load_dotenv
 from translator.config import (
     APP_NAME,
     APP_VERSION,
+    CACHE_MAX_ENTRIES,
+    CACHE_TTL_SECONDS,
     DEVELOPER,
+    GEMINI_LIMITS,
     GEMINI_MODEL,
     LANGUAGES,
     LANGUAGES_BY_NAME,
+    MAX_CHARS,
+    SESSION_LIMITS,
+    SPEECH_CACHE_MAX_ENTRIES,
     language_for_code,
 )
 from translator.detection import detect_language
 from translator.engines import (
+    RATE_LIMITED,
     GeminiEngine,
     GoogleEngine,
     MyMemoryEngine,
     TranslationError,
     translate_with_fallback,
 )
+from translator.limits import RateLimiter
 from translator.speech import browser_speech_html, synthesize_speech
 
 load_dotenv()
@@ -39,12 +48,45 @@ HISTORY_LIMIT = 10
 
 @st.cache_resource
 def get_engines():
-    """Create the engines once per server, not on every rerun."""
+    """Create the engines once per server, not on every rerun. The Gemini
+    limiter is therefore shared by every visitor."""
     return [
         GoogleEngine(),
         MyMemoryEngine(),
-        GeminiEngine(GEMINI_API_KEY, GEMINI_MODEL),
+        GeminiEngine(
+            GEMINI_API_KEY, GEMINI_MODEL, limiter=RateLimiter(GEMINI_LIMITS)
+        ),
     ]
+
+
+# Identical requests are answered from memory: no engine call, no quota used.
+# Failures raise, and Streamlit never caches an exception.
+@st.cache_data(
+    ttl=CACHE_TTL_SECONDS, max_entries=CACHE_MAX_ENTRIES, show_spinner=False
+)
+def cached_translate(text, target_name, preferred, source_code):
+    return translate_with_fallback(
+        text,
+        LANGUAGES_BY_NAME[target_name],
+        get_engines(),
+        preferred=preferred,
+        source_code=source_code,
+    )
+
+
+@st.cache_data(
+    ttl=CACHE_TTL_SECONDS,
+    max_entries=SPEECH_CACHE_MAX_ENTRIES,
+    show_spinner=False,
+)
+def cached_speech(text, lang_code):
+    return synthesize_speech(text, lang_code)
+
+
+def format_wait(seconds):
+    if seconds < 60:
+        return f"{math.ceil(seconds)} seconds"
+    return f"{math.ceil(seconds / 60)} minutes"
 
 
 st.set_page_config(
@@ -96,6 +138,8 @@ DEFAULT_STATE = {
     "audio": None,             # MP3 bytes from gTTS, if it worked
     "audio_lang": "",          # language code for the browser-voice fallback
     "text_area_key": 0,
+    "fallback_reason": "",     # why the chosen engine was skipped, if known
+    "limiter": RateLimiter(SESSION_LIMITS),  # per-visitor translation limit
 }
 
 for key, value in DEFAULT_STATE.items():
@@ -108,6 +152,7 @@ def clear_result():
     st.session_state.detected_language = ""
     st.session_state.engine_used = ""
     st.session_state.fallback_from = ""
+    st.session_state.fallback_reason = ""
     st.session_state.audio = None
     st.session_state.audio_lang = ""
 
@@ -195,10 +240,11 @@ with source_col:
         "📝Source Text",
         key=f"source_text_{st.session_state.text_area_key}",
         height=180,
+        max_chars=MAX_CHARS,
         placeholder="Type or paste text here..."
     )
 
-    st.caption(f"Characters: {len(text)}")
+    st.caption(f"Characters: {len(text)} / {MAX_CHARS}")
 
 
 target_language = st.selectbox(
@@ -236,7 +282,23 @@ with col2:
 
 if translate_btn:
 
-    if text.strip():
+    if not text.strip():
+        st.warning("Please enter some text.")
+
+    elif len(text) > MAX_CHARS:
+        # The text box already stops typing past the limit; this also
+        # covers any request that bypasses the box.
+        st.error(f"Text is too long: the limit is {MAX_CHARS} characters.")
+
+    elif not st.session_state.limiter.try_acquire():
+        max_calls, period = SESSION_LIMITS[0]
+        st.warning(
+            f"You have reached the limit of {max_calls} translations every "
+            f"{period // 60} minutes. Please try again in "
+            f"{format_wait(st.session_state.limiter.retry_after())}."
+        )
+
+    else:
 
         target = LANGUAGES_BY_NAME[target_language]
 
@@ -246,12 +308,11 @@ if translate_btn:
 
         try:
             with st.spinner("Translating..."):
-                result = translate_with_fallback(
+                result = cached_translate(
                     text,
-                    target,
-                    engines,
-                    preferred=translation_engine,
-                    source_code=detected_code,
+                    target_language,
+                    translation_engine,
+                    detected_code,
                 )
 
         except TranslationError as error:
@@ -270,6 +331,8 @@ if translate_btn:
             st.session_state.engine_used = result.engine
             if result.engine != translation_engine:
                 st.session_state.fallback_from = translation_engine
+                if (translation_engine, RATE_LIMITED) in result.failures:
+                    st.session_state.fallback_reason = RATE_LIMITED
 
             if detected:
                 st.session_state.detected_language = detected.name
@@ -284,7 +347,7 @@ if translate_btn:
             # voice is offered instead.
             st.session_state.audio_lang = target.code
             try:
-                st.session_state.audio = synthesize_speech(
+                st.session_state.audio = cached_speech(
                     result.text, target.code
                 )
             except Exception as error:
@@ -304,9 +367,6 @@ if translate_btn:
                 if len(st.session_state.history) > HISTORY_LIMIT:
                     st.session_state.history.pop(0)
 
-    else:
-        st.warning("Please enter some text.")
-
 
 with output_col:
 
@@ -320,9 +380,14 @@ with output_col:
         )
 
         if st.session_state.fallback_from:
+            reason = (
+                f"{st.session_state.fallback_from}'s "
+                f"{st.session_state.fallback_reason}"
+                if st.session_state.fallback_reason
+                else f"{st.session_state.fallback_from} was unavailable"
+            )
             st.caption(
-                f"🔁 Translated by {st.session_state.engine_used} "
-                f"({st.session_state.fallback_from} was unavailable)"
+                f"🔁 Translated by {st.session_state.engine_used} ({reason})"
             )
         else:
             st.caption(f"🤖 Translated by {st.session_state.engine_used}")
