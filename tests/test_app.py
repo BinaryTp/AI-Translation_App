@@ -72,7 +72,42 @@ def test_tts_failure_offers_browser_voice(app, net):
     assert app.state.translated == "Bonjour"
     assert not app.at.error
     assert len(app.at.get("audio")) == 0
-    assert len(app.at.get("iframe")) == 1  # the browser-voice button
+    assert len(app.at.get("iframe")) == 2  # browser-voice and copy buttons
+
+
+def test_copy_button_shown_with_translation(app, net):
+    ok(net)
+    app.translate("Hello there")
+    assert len(app.at.get("iframe")) == 1  # copy (gTTS audio worked)
+
+
+def test_swap_exchanges_text_and_languages(app, net):
+    ok(net)
+    app.translate("Hello there", language="French")
+    google_calls = net.google.call_count
+
+    app.button("Swap").click().run()
+
+    assert app.at.text_area[0].value == "Bonjour"  # translation moved over
+    assert app.at.text_area[1].value == "Hello there"  # original moved back
+    assert app.at.selectbox[0].value == "English"
+    assert app.state.detected_language == "French"
+    assert app.state.target_language == "English"
+    assert app.captions("swapped") == ["⇄ Languages swapped"]
+    assert net.google.call_count == google_calls  # no new engine call
+
+
+def test_swap_disabled_when_source_language_unknown(app, net):
+    ok(net)
+    app.translate("12345")  # no letters: language can't be detected
+    assert app.state.detected_language == "Unknown"
+    assert app.button("Swap").disabled
+
+
+def test_rtl_style_is_applied():
+    page = AppDriver().at
+    css = "".join(m.value for m in page.markdown if "<style>" in m.value)
+    assert "unicode-bidi: plaintext" in css
 
 
 def test_empty_text_warns(app):
@@ -83,7 +118,7 @@ def test_empty_text_warns(app):
 def test_clear_text_resets_result(app, net):
     ok(net)
     app.translate("Hello there")
-    app.button("Clear Text").click().run()
+    app.button("Clear").click().run()
 
     assert app.state.translated == ""
     assert app.state.audio is None

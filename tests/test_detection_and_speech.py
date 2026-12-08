@@ -1,8 +1,9 @@
 import pytest
 from conftest import fake_tts_ok
 
+from translator.browser import browser_speech_html, copy_button_html
 from translator.detection import detect_language
-from translator.speech import browser_speech_html, synthesize_speech
+from translator.speech import synthesize_speech
 
 
 @pytest.mark.parametrize(
@@ -42,8 +43,16 @@ def test_synthesize_speech_raises_when_gtts_fails(net):
         synthesize_speech("Bonjour", "fr")
 
 
-def test_browser_speech_escapes_script_tags():
-    html = browser_speech_html('</script><script>alert("x")</script>', "fr")
+@pytest.mark.parametrize(
+    "make_html",
+    [lambda t: browser_speech_html(t, "fr"), copy_button_html],
+    ids=["speech", "copy"],
+)
+def test_browser_buttons_escape_script_tags(make_html):
+    html = make_html('</script><script>alert("x")</script>')
     # Only the component's own closing tag may appear.
     assert html.count("</script>") == 1
-    assert '"fr"' in html
+
+
+def test_browser_speech_sets_language():
+    assert 'utterance.lang = "fr"' in browser_speech_html("Bonjour", "fr")

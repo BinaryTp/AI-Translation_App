@@ -128,7 +128,7 @@ def test_mymemory_needs_a_supported_source_language(net):
     with pytest.raises(TranslationError, match="source language"):
         MyMemoryEngine().translate("Hello", FRENCH, None)
     with pytest.raises(TranslationError, match="source language"):
-        MyMemoryEngine().translate("Hello", FRENCH, "pl")
+        MyMemoryEngine().translate("Hello", FRENCH, "sq")  # Albanian: unsupported
     net.mymemory.assert_not_called()
 
 

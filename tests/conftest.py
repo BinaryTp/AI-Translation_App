@@ -71,7 +71,13 @@ class AppDriver:
         return self
 
     def button(self, label):
-        return next(b for b in self.at.button if label in b.label)
+        """The button whose label is label (ignoring its emoji), or else the
+        first one containing it. Exact first: "Clear" vs "Clear History"."""
+        buttons = list(self.at.button)
+        for b in buttons:
+            if b.label.split(" ", 1)[-1] == label:
+                return b
+        return next(b for b in buttons if label in b.label)
 
     @property
     def state(self):

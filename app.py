@@ -12,6 +12,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 from dotenv import load_dotenv
 
+from translator.browser import BUTTON_HEIGHT_PX, browser_speech_html, copy_button_html
 from translator.config import (
     APP_NAME,
     APP_VERSION,
@@ -37,7 +38,7 @@ from translator.engines import (
     translate_with_fallback,
 )
 from translator.limits import RateLimiter
-from translator.speech import browser_speech_html, synthesize_speech
+from translator.speech import synthesize_speech
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -103,20 +104,30 @@ h1 {
     border-radius: 15px;
 }
 
+/* Right-to-left scripts (Arabic, Urdu, Persian): each paragraph takes its
+   direction from its own text, so they read and align right-to-left while
+   other languages stay left-to-right. */
+textarea {
+    unicode-bidi: plaintext;
+    text-align: start;
+}
+
 [data-testid="stSelectbox"] {
     border-radius: 15px;
 }
 
-.stButton > button {
-    width: 100%;
+/* All buttons share one size, matching the copy and browser-voice buttons
+   (translator/browser.py). Width comes from width="stretch" on each button.
+   Descendant selectors also reach buttons that have a tooltip wrapper. */
+.stButton button,
+.stDownloadButton button {
     border-radius: 10px;
     height: 3em;
-    font-size: 18px;
 }
 
-.stDownloadButton > button {
-    width: 100%;
-    border-radius: 10px;
+.stButton button p,
+.stDownloadButton button p {
+    font-size: 18px;
 }
 
 </style>
@@ -127,6 +138,7 @@ h1 {
 DEFAULT_STATE = {
     "history": [],
     "translated": "",
+    "result_source": "",  # the text that was translated into `translated`
     "detected_language": "",
     "target_language": "",
     "engine_used": "",
@@ -145,12 +157,51 @@ for key, value in DEFAULT_STATE.items():
 
 def clear_result():
     st.session_state.translated = ""
+    st.session_state.result_source = ""
     st.session_state.detected_language = ""
     st.session_state.engine_used = ""
     st.session_state.fallback_from = ""
     st.session_state.fallback_reason = ""
     st.session_state.audio = None
     st.session_state.audio_lang = ""
+
+
+def set_speech(text, lang_code):
+    """gTTS audio if possible; otherwise the browser-voice button is shown."""
+    st.session_state.audio_lang = lang_code
+    try:
+        st.session_state.audio = cached_speech(text, lang_code)
+    except Exception as error:
+        st.session_state.audio = None
+        logging.warning("gTTS failed: %s", error)
+
+
+def can_swap():
+    source = st.session_state.detected_language
+    return source in LANGUAGES_BY_NAME and source != st.session_state.target_language
+
+
+def swap_languages():
+    """Swap both boxes and both languages, like the swap button in other
+    translators. The original text is already the translation back, so no
+    engine is called. Runs as a callback, before the widgets are redrawn."""
+    old_source_text = st.session_state.result_source
+    old_source_lang = st.session_state.detected_language
+    old_translation = st.session_state.translated
+    old_target_lang = st.session_state.target_language
+
+    text_key = f"source_text_{st.session_state.text_area_key}"
+    st.session_state[text_key] = old_translation[:MAX_CHARS]
+    st.session_state.target_select = old_source_lang
+
+    st.session_state.translated = old_source_text
+    st.session_state.result_source = old_translation
+    st.session_state.detected_language = old_target_lang
+    st.session_state.target_language = old_source_lang
+    st.session_state.engine_used = ""  # nothing was translated this time
+    st.session_state.fallback_from = ""
+    st.session_state.fallback_reason = ""
+    set_speech(old_source_text, LANGUAGES_BY_NAME[old_source_lang].code)
 
 
 engines = get_engines()
@@ -175,6 +226,7 @@ with st.sidebar:
         st.write("🔁 Automatic Engine Fallback")
         st.write("🔊 Text-to-Speech")
         st.write("📜 Translation History")
+        st.write("📋 Copy & ⇄ Swap Languages")
         st.write("📥 Download Translation")
         st.write("### 🌐 Languages Supported")
         st.write(f"**{len(LANGUAGES)} Languages**")
@@ -193,7 +245,7 @@ with st.sidebar:
             st.caption(f"🤖 {item['engine']}")
             st.markdown("---")
 
-    if st.button("🗑 Clear History"):
+    if st.button("🗑 Clear History", width="stretch"):
         st.session_state.history = []
         clear_result()
         st.rerun()
@@ -242,7 +294,9 @@ with source_col:
     st.caption(f"Characters: {len(text)} / {MAX_CHARS}")
 
 
-target_language = st.selectbox("Select Target Language", list(LANGUAGES_BY_NAME))
+target_language = st.selectbox(
+    "Select Target Language", list(LANGUAGES_BY_NAME), key="target_select"
+)
 
 translation_engine = st.radio(
     "Choose Translation Engine",
@@ -257,7 +311,7 @@ if translation_engine == "Gemini AI" and not GEMINI_API_KEY:
         "The other engines will be used instead."
     )
 
-translate_btn = st.button("🚀 Translate")
+translate_btn = st.button("🚀 Translate", width="stretch")
 
 st.info(f"Translating to: {target_language}")
 
@@ -316,6 +370,7 @@ if translate_btn:
         else:
             clear_result()
             st.session_state.translated = result.text
+            st.session_state.result_source = text
             st.session_state.target_language = target_language
             st.session_state.engine_used = result.engine
             if result.engine != translation_engine:
@@ -332,13 +387,7 @@ if translate_btn:
 
             st.toast("Translation completed successfully!")
 
-            # Text-to-speech is optional: if gTTS fails, the browser's own
-            # voice is offered instead.
-            st.session_state.audio_lang = target.code
-            try:
-                st.session_state.audio = cached_speech(result.text, target.code)
-            except Exception as error:
-                logging.warning("gTTS failed: %s", error)
+            set_speech(result.text, target.code)
 
             entry = {
                 "source": text,
@@ -370,8 +419,10 @@ with output_col:
                 else f"{st.session_state.fallback_from} was unavailable"
             )
             st.caption(f"🔁 Translated by {st.session_state.engine_used} ({reason})")
-        else:
+        elif st.session_state.engine_used:
             st.caption(f"🤖 Translated by {st.session_state.engine_used}")
+        else:
+            st.caption("⇄ Languages swapped")
 
         if st.session_state.detected_language:
             colA, colB = st.columns(2)
@@ -389,21 +440,40 @@ with output_col:
                 browser_speech_html(
                     st.session_state.translated, st.session_state.audio_lang
                 ),
-                height=60,
+                height=BUTTON_HEIGHT_PX,
+            )
+
+        col_copy, col_swap = st.columns(2)
+
+        with col_copy:
+            components.html(
+                copy_button_html(st.session_state.translated),
+                height=BUTTON_HEIGHT_PX,
+            )
+
+        with col_swap:
+            st.button(
+                "⇄ Swap",
+                on_click=swap_languages,
+                disabled=not can_swap(),
+                help="Swap the text and the languages. Available when the "
+                "source language was detected and is supported.",
+                width="stretch",
             )
 
         col_download, col_clear = st.columns(2)
 
         with col_download:
             st.download_button(
-                label="📥 Download Translation",
+                label="📥 Download",
                 data=st.session_state.translated,
                 file_name="translation.txt",
                 mime="text/plain",
+                width="stretch",
             )
 
         with col_clear:
-            clear_btn = st.button("🗑 Clear Text")
+            clear_btn = st.button("🗑 Clear", width="stretch")
 
         if clear_btn:
             clear_result()
