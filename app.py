@@ -1,21 +1,51 @@
-import streamlit as st
-from deep_translator import GoogleTranslator
-from gtts import gTTS
-from langdetect import detect
-from io import BytesIO
-from google import genai
+"""Streamlit UI for the AI Language Translator.
+
+The translation, detection and speech logic lives in the translator package;
+this file only draws the page and keeps per-user state.
+"""
+
+import logging
 import os
+
+import streamlit as st
+import streamlit.components.v1 as components
 from dotenv import load_dotenv
 
+from translator.config import (
+    APP_NAME,
+    APP_VERSION,
+    DEVELOPER,
+    GEMINI_MODEL,
+    LANGUAGES,
+    LANGUAGES_BY_NAME,
+    language_for_code,
+)
+from translator.detection import detect_language
+from translator.engines import (
+    GeminiEngine,
+    GoogleEngine,
+    MyMemoryEngine,
+    TranslationError,
+    translate_with_fallback,
+)
+from translator.speech import browser_speech_html, synthesize_speech
+
 load_dotenv()
+logging.basicConfig(level=logging.INFO)
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = "gemini-2.5-flash"
+HISTORY_LIMIT = 10
 
 
 @st.cache_resource
-def get_gemini_client():
-    return genai.Client(api_key=GEMINI_API_KEY)
+def get_engines():
+    """Create the engines once per server, not on every rerun."""
+    return [
+        GoogleEngine(),
+        MyMemoryEngine(),
+        GeminiEngine(GEMINI_API_KEY, GEMINI_MODEL),
+    ]
+
 
 st.set_page_config(
     page_title="AI Translator",
@@ -56,64 +86,34 @@ h1 {
 </style>
 """, unsafe_allow_html=True)
 
-if "history" not in st.session_state:
-    st.session_state.history = []
-    
-if "translated" not in st.session_state:
+DEFAULT_STATE = {
+    "history": [],
+    "translated": "",
+    "detected_language": "",
+    "target_language": "",
+    "engine_used": "",
+    "fallback_from": "",       # engine the user chose, if a fallback was used
+    "audio": None,             # MP3 bytes from gTTS, if it worked
+    "audio_lang": "",          # language code for the browser-voice fallback
+    "text_area_key": 0,
+}
+
+for key, value in DEFAULT_STATE.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+
+def clear_result():
     st.session_state.translated = ""
-
-if "detected_language" not in st.session_state:
     st.session_state.detected_language = ""
-
-if "source_text" not in st.session_state:
-    st.session_state.source_text = ""
-
-if "audio" not in st.session_state:
+    st.session_state.engine_used = ""
+    st.session_state.fallback_from = ""
     st.session_state.audio = None
+    st.session_state.audio_lang = ""
 
-if "target_language" not in st.session_state:
-    st.session_state.target_language = ""
 
-if "text_area_key" not in st.session_state:
-    st.session_state.text_area_key = 0
-
-clear_btn = False
-
-languages = {
-    "English": "en",
-    "Hindi": "hi",
-    "French": "fr",
-    "German": "de",
-    "Spanish": "es",
-    "Japanese": "ja",
-    "Chinese": "zh-CN",
-    "Russian": "ru",
-    "Arabic": "ar",
-    "Korean": "ko",
-    "Italian": "it",
-    "Portuguese": "pt",
-    "Turkish": "tr",
-    "Dutch": "nl",
-    "Greek": "el"
-}
-
-language_names = {
-    "en": "English",
-    "hi": "Hindi",
-    "fr": "French",
-    "de": "German",
-    "es": "Spanish",
-    "ja": "Japanese",
-    "zh-cn": "Chinese",
-    "ru": "Russian",
-    "ar": "Arabic",
-    "ko": "Korean",
-    "it": "Italian",
-    "pt": "Portuguese",
-    "tr": "Turkish",
-    "nl": "Dutch",
-    "el": "Greek"
-}
+engines = get_engines()
+engine_names = [engine.name for engine in engines]
 
 with st.sidebar:
 
@@ -131,16 +131,17 @@ with st.sidebar:
         st.write("🌍 Multi-language Support")
         st.write("🔍 Language Detection")
         st.write("⚡ Google Translate Engine")
+        st.write("🧠 MyMemory Engine")
         st.write("🤖 Gemini AI Engine")
+        st.write("🔁 Automatic Engine Fallback")
         st.write("🔊 Text-to-Speech")
         st.write("📜 Translation History")
         st.write("📥 Download Translation")
         st.write("### 🌐 Languages Supported")
-        st.write(f"**{len(languages)} Languages**")
+        st.write(f"**{len(LANGUAGES)} Languages**")
 
-    
     st.markdown("---")
-    
+
     st.write("###  Translation History")
 
     with st.expander("📜 Translation History"):
@@ -158,24 +159,21 @@ with st.sidebar:
             st.caption(f"🤖 {item['engine']}")
             st.markdown("---")
 
-
-    if  st.button("🗑 Clear History"):
+    if st.button("🗑 Clear History"):
         st.session_state.history = []
-        st.session_state.translated = ""
-        st.session_state.detected_language = ""
-        st.session_state.audio = None
+        clear_result()
         st.rerun()
 
     st.markdown("---")
 
     st.write("### 👨‍💻 Developer")
-    st.write(" Tushar Patel")
-    st.write("Version 2.0")
+    st.write(f" {DEVELOPER}")
+    st.write(f"Version {APP_VERSION}")
 
-st.markdown("""
+st.markdown(f"""
 <h1 style='text-align:center;
 color:#4CAF50;'>
-🌍 AI Language Translator
+🌍 {APP_NAME}
 </h1>
 
 <h4 style='text-align:center;
@@ -205,32 +203,26 @@ with source_col:
 
 target_language = st.selectbox(
     "Select Target Language",
-    list(languages.keys())
+    list(LANGUAGES_BY_NAME)
 )
 
 translation_engine = st.radio(
     "Choose Translation Engine",
-    ["Google Translate", "Gemini AI"]
+    engine_names,
+    help="If the chosen engine is unavailable, the app automatically "
+         "tries the others."
 )
 
-gemini_unavailable = (
-    translation_engine == "Gemini AI" and not GEMINI_API_KEY
-)
-
-if gemini_unavailable:
+if translation_engine == "Gemini AI" and not GEMINI_API_KEY:
     st.warning(
         "Gemini AI is not configured: set GEMINI_API_KEY in a .env "
         "file (or in your Streamlit Cloud secrets) to use it. "
-        "Google Translate still works."
+        "The other engines will be used instead."
     )
 
-translate_btn = st.button(
-    "🚀 Translate",
-    disabled=gemini_unavailable
-)
+translate_btn = st.button("🚀 Translate")
 
 st.info(f"Translating to: {target_language}")
-
 
 
 col1, col2 = st.columns(2)
@@ -244,99 +236,76 @@ with col2:
 
 if translate_btn:
 
-    if text:
+    if text.strip():
+
+        target = LANGUAGES_BY_NAME[target_language]
+
+        # Detect first: MyMemory needs to know the source language.
+        detected_code = detect_language(text)
+        detected = language_for_code(detected_code)
 
         try:
-
-            if translation_engine == "Google Translate":
-
-                translated = GoogleTranslator(
-                    source="auto",
-                    target=languages[target_language]
-                ).translate(text)
-
-            else:
-
-                prompt = f"""
-                Translate the following text into {target_language}.
-
-                Return ONLY the translated text.
-                Do not explain anything.
-
-                Text:
-                {text}
-                """
-
-                response = get_gemini_client().models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=prompt
+            with st.spinner("Translating..."):
+                result = translate_with_fallback(
+                    text,
+                    target,
+                    engines,
+                    preferred=translation_engine,
+                    source_code=detected_code,
                 )
 
-                # .text is None when the response was blocked or empty
-                if not response.text:
-                    raise ValueError(
-                        "Gemini returned no text "
-                        "(the response may have been blocked)."
-                    )
-
-                translated = response.text.strip()
-
-            try:
-                detected_code = detect(text)
-
-                st.session_state.detected_language = (
-                language_names.get(
-                detected_code.lower(),
-                detected_code.upper()
-                )
+        except TranslationError as error:
+            logging.error("Translation failed: %s", error)
+            st.error(
+                "Translation failed: every translation engine is unavailable "
+                "right now. Please wait a minute and try again."
             )
+            with st.expander("Details"):
+                st.write(str(error))
 
-            except:
-                st.session_state.detected_language = "Unknown"
-            
-            
-            st.session_state.translated = translated
+        else:
+            clear_result()
+            st.session_state.translated = result.text
             st.session_state.target_language = target_language
+            st.session_state.engine_used = result.engine
+            if result.engine != translation_engine:
+                st.session_state.fallback_from = translation_engine
+
+            if detected:
+                st.session_state.detected_language = detected.name
+            elif detected_code:
+                st.session_state.detected_language = detected_code.upper()
+            else:
+                st.session_state.detected_language = "Unknown"
+
             st.toast("Translation completed successfully!")
 
-            # Text-to-speech is optional: a failure here must not
-            # hide a successful translation or skip the history entry.
+            # Text-to-speech is optional: if gTTS fails, the browser's own
+            # voice is offered instead.
+            st.session_state.audio_lang = target.code
             try:
-                audio_buffer = BytesIO()
-
-                tts = gTTS(
-                    text=translated,
-                    lang=languages[target_language]
+                st.session_state.audio = synthesize_speech(
+                    result.text, target.code
                 )
-
-                tts.write_to_fp(audio_buffer)
-
-                st.session_state.audio = audio_buffer.getvalue()
-
-            except Exception as e:
-                st.session_state.audio = None
-                st.warning(f"Audio unavailable: {e}")
+            except Exception as error:
+                logging.warning("gTTS failed: %s", error)
 
             entry = {
                 "source": text,
-                "translated": translated,
+                "translated": result.text,
                 "language": target_language,
-                "engine": translation_engine
+                "engine": result.engine
             }
 
             if entry not in st.session_state.history:
 
                 st.session_state.history.append(entry)
 
-                if len(st.session_state.history) > 10:
+                if len(st.session_state.history) > HISTORY_LIMIT:
                     st.session_state.history.pop(0)
-
-        except Exception as e:
-            st.error(f"Translation Error: {e}")
 
     else:
         st.warning("Please enter some text.")
-
 
 
 with output_col:
@@ -349,6 +318,14 @@ with output_col:
             height=180,
             disabled=True
         )
+
+        if st.session_state.fallback_from:
+            st.caption(
+                f"🔁 Translated by {st.session_state.engine_used} "
+                f"({st.session_state.fallback_from} was unavailable)"
+            )
+        else:
+            st.caption(f"🤖 Translated by {st.session_state.engine_used}")
 
         if st.session_state.detected_language:
 
@@ -369,6 +346,14 @@ with output_col:
                 st.session_state.audio,
                 format="audio/mp3"
             )
+        elif st.session_state.audio_lang:
+            components.html(
+                browser_speech_html(
+                    st.session_state.translated,
+                    st.session_state.audio_lang
+                ),
+                height=60
+            )
 
         col_download, col_clear = st.columns(2)
 
@@ -382,11 +367,9 @@ with output_col:
 
         with col_clear:
             clear_btn = st.button("🗑 Clear Text")
-        
+
         if clear_btn:
-            st.session_state.translated = ""
-            st.session_state.detected_language = ""
-            st.session_state.audio = None
+            clear_result()
             st.session_state.text_area_key += 1
             st.rerun()
 
@@ -400,15 +383,15 @@ with output_col:
         )
 
 
-st.markdown("""
+st.markdown(f"""
 ---
 <div style='text-align:center; color:gray;'>
 
-👨‍💻 <b>Developed by Tushar Patel</b><br>
+👨‍💻 <b>Developed by {DEVELOPER}</b><br>
 
-🌍 AI Language Translator v2.0<br><br>
+🌍 {APP_NAME} v{APP_VERSION}<br><br>
 
-© 2026 Tushar Patel | MIT License
+© 2026 {DEVELOPER} | MIT License
 
 </div>
 """, unsafe_allow_html=True)
