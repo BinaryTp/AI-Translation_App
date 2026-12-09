@@ -17,6 +17,11 @@ def ok(net, google="Bonjour", tts=True):
         net.tts.side_effect = fake_tts_ok
 
 
+def audio_players(app):
+    """How many embedded <audio> players the page shows."""
+    return sum("<audio" in el.proto.body for el in app.at.get("html"))
+
+
 def test_page_loads_without_errors(app):
     assert not app.at.exception
     assert app.at.text_area[1].value == "Waiting for translation..."
@@ -30,7 +35,7 @@ def test_translation_shows_result_audio_and_history(app, net):
     assert app.state.detected_language == "English"
     assert app.state.engine_used == "Google Translate"
     assert app.captions("Translated by") == ["🤖 Translated by Google Translate"]
-    assert len(app.at.get("audio")) == 1
+    assert audio_players(app) == 1
     assert [h["engine"] for h in app.state.history] == ["Google Translate"]
 
 
@@ -40,7 +45,7 @@ def test_result_survives_unrelated_rerun(app, net):
     app.at.selectbox[0].select("German").run()
 
     assert app.at.text_area[1].value == "Bonjour"
-    assert len(app.at.get("audio")) == 1
+    assert audio_players(app) == 1
 
 
 def test_falls_back_and_says_so(app, net):
@@ -71,7 +76,7 @@ def test_tts_failure_offers_browser_voice(app, net):
 
     assert app.state.translated == "Bonjour"
     assert not app.at.error
-    assert len(app.at.get("audio")) == 0
+    assert audio_players(app) == 0
     assert len(app.at.get("iframe")) == 2  # browser-voice and copy buttons
 
 

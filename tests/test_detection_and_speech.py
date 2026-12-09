@@ -1,7 +1,11 @@
 import pytest
 from conftest import fake_tts_ok
 
-from translator.browser import browser_speech_html, copy_button_html
+from translator.browser import (
+    audio_player_html,
+    browser_speech_html,
+    copy_button_html,
+)
 from translator.detection import detect_language
 from translator.speech import synthesize_speech
 
@@ -56,3 +60,9 @@ def test_browser_buttons_escape_script_tags(make_html):
 
 def test_browser_speech_sets_language():
     assert 'utterance.lang = "fr"' in browser_speech_html("Bonjour", "fr")
+
+
+def test_audio_player_embeds_mp3_as_data_uri():
+    html = audio_player_html(b"ID3fake-mp3")
+    assert html.startswith("<audio controls")
+    assert 'src="data:audio/mpeg;base64,SUQzZmFrZS1tcDM="' in html

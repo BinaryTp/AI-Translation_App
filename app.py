@@ -12,7 +12,12 @@ import streamlit as st
 import streamlit.components.v1 as components
 from dotenv import load_dotenv
 
-from translator.browser import BUTTON_HEIGHT_PX, browser_speech_html, copy_button_html
+from translator.browser import (
+    BUTTON_HEIGHT_PX,
+    audio_player_html,
+    browser_speech_html,
+    copy_button_html,
+)
 from translator.config import (
     APP_NAME,
     APP_VERSION,
@@ -434,7 +439,7 @@ with output_col:
                 st.info(f"🎯 Target: {st.session_state.target_language}")
 
         if st.session_state.audio:
-            st.audio(st.session_state.audio, format="audio/mp3")
+            st.html(audio_player_html(st.session_state.audio))
         elif st.session_state.audio_lang:
             components.html(
                 browser_speech_html(

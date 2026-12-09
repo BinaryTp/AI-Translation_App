@@ -6,9 +6,24 @@ it in an iframe. The iframe does not follow Streamlit's light/dark theme, so
 the buttons use the app's green accent with white text, readable in both.
 """
 
+import base64
 import json
 
 BUTTON_HEIGHT_PX = 54  # matches the app's Streamlit buttons (3em at 18px)
+
+
+def audio_player_html(mp3_bytes):
+    """An <audio> player with the MP3 embedded as a data URI, for st.html.
+
+    st.audio serves the file from Streamlit's media endpoint, which failed on
+    the hosted deployment; carrying the sound inside the page avoids that
+    request entirely.
+    """
+    encoded = base64.b64encode(mp3_bytes).decode("ascii")
+    return (
+        '<audio controls preload="auto" style="width: 100%" '
+        f'src="data:audio/mpeg;base64,{encoded}"></audio>'
+    )
 
 
 def _js_string(value):
