@@ -1,6 +1,6 @@
 # 🌍 AI Language Translator
 
-A free, multi-engine translation web app built with Python and Streamlit.
+A multi-engine translation web app built with Python and Streamlit.
 It translates between 33 languages, reads translations aloud, and keeps
 working when a translation service goes down by falling back to another one.
 
@@ -59,67 +59,6 @@ translator/
 tests/                  pytest suite (all outside services mocked)
 ```
 
-## 💸 Built to run at zero cost
-
-Every service the app uses has a free tier, and the app protects that free
-quota so one visitor can't use it up:
-
-| Protection | Default | Setting in `translator/config.py` |
-|---|---|---|
-| Maximum text length | 3,000 characters | `MAX_CHARS` |
-| Translations per visitor | 20 every 10 minutes | `SESSION_LIMITS` |
-| Gemini calls, shared by all visitors | 5 a minute, 100 a day | `GEMINI_LIMITS` |
-| Identical requests served from cache | for 24 hours | `CACHE_TTL_SECONDS` |
-
-When Gemini's limit is reached, the app quietly uses the other engines.
-Keep `GEMINI_LIMITS` at or below the limits Google AI Studio shows for your
-key, and leave billing off: then going over the free tier is never charged.
-
-## 🚀 Getting started
-
-Requires Python 3.11 or newer.
-
-```bash
-git clone https://github.com/BinaryTp/AI-Translation_App.git
-cd AI-Translation_App
-
-python -m venv venv
-# Windows: venv\Scripts\activate    macOS/Linux: source venv/bin/activate
-
-pip install -r requirements.txt
-```
-
-**Optional, to enable Gemini AI:** copy `.env.example` to `.env` and add a
-free key from [Google AI Studio](https://aistudio.google.com/apikey).
-Without a key the app still works with Google Translate and MyMemory.
-
-```bash
-streamlit run app.py
-```
-
-Then open http://localhost:8501.
-
-## ☁️ Deployment
-
-### Streamlit Community Cloud (free)
-
-1. Deploy the repository from [share.streamlit.io](https://share.streamlit.io)
-   with `app.py` as the main file.
-2. Optionally, under **App settings → Secrets**, add:
-   ```toml
-   GEMINI_API_KEY = "your-key"
-   ```
-
-### Docker
-
-```bash
-docker build -t ai-translator .
-docker run -p 8501:8501 --env-file .env ai-translator
-```
-
-The image runs as a non-root user and includes a health check. Leave out
-`--env-file .env` to run without Gemini.
-
 ## 🧪 Development
 
 ```bash
@@ -130,19 +69,16 @@ ruff check .        # lint
 ruff format .       # format
 ```
 
-The tests mock every outside service, so they are fast, need no API key and
-never use real quota. GitHub Actions runs linting and the tests on Python
+The tests mock every outside service, so they are fast and need no API key.
+GitHub Actions runs linting and the tests on Python
 3.11, 3.12 and 3.13 for every push and pull request.
 
 ## ⚠️ Known limitations
 
-- **Free services can change or rate-limit without notice.** Google
-  Translate (through `deep-translator`) and gTTS use Google's public web
-  endpoints, not official APIs. The fallback chain is the answer to this,
-  but it can't help if every engine is down at once.
-- **Limits reset when the server restarts**, and the per-visitor limit
-  resets when the page is refreshed. The shared Gemini limit is the
-  protection that matters.
+- **Engines can be rate-limited without notice.** Google Translate
+  (through `deep-translator`) and gTTS use Google's public web endpoints,
+  not official APIs. The fallback chain handles this, but it can't help if
+  every engine is down at once.
 - **Very short text** (one or two words) can be detected as the wrong
   language. That affects the "Source" label and swap, not the translation.
 - **History is per session** and disappears when the page is refreshed.

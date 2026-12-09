@@ -3,7 +3,7 @@
 ## 3.0
 
 ### Added
-- MyMemory as a third free translation engine.
+- MyMemory as a third translation engine.
 - Automatic fallback: if the chosen engine fails, the next one is tried, and
   the app shows which engine answered and why.
 - 18 more languages (33 in total), including Bengali, Gujarati, Kannada,
@@ -11,7 +11,7 @@
 - Right-to-left display for Arabic, Urdu and Persian.
 - Copy and swap-languages buttons.
 - The browser's built-in voice when gTTS is unavailable.
-- Free-quota protection: a 3,000-character limit, a per-visitor limit, a
+- Usage protection: a 3,000-character limit, a per-visitor limit, a
   shared Gemini limit, and caching of identical requests.
 - Tests (pytest), linting (ruff), and CI with GitHub Actions.
 - Dockerfile and `.env.example`.
